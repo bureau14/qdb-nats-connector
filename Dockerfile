@@ -13,7 +13,7 @@
 # Build context: a directory holding bin/qdb-nats-connector.
 #   CI:    the qdb-artifacts plugin extracts this build's
 #          *-linux-64bit-nats-connector.tar.zst into docker-context/
-#          (see .buildkite/steps/_docker.yml) and scripts/cicd/60.docker.sh
+#          (see the docker step of .buildkite/pipeline.yml) and scripts/cicd/60.docker.sh
 #          builds with that directory as context.
 #   Local: `make build` (on a Linux host with qdb/ populated) then
 #          `docker build --build-arg VERSION=$(cat VERSION) -f Dockerfile .`

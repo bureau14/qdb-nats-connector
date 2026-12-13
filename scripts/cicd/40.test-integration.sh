@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Buildkite integration-test step for qdb-nats-connector.
-# Invoked by .buildkite/steps/_build.yml after start-services.sh,
+# Invoked by the build step of .buildkite/pipeline.yml after start-services.sh,
 # 20.build.sh, and 30.test-unit.sh.
 #
 # Integration tests are guarded by //go:build integration and live both
@@ -13,7 +13,7 @@
 #
 # Services: qdbd (insecure 127.0.0.1:2836, secure 127.0.0.1:2838) is
 # already provisioned by scripts/tests/setup/start-services.sh earlier
-# in the _build.yml chain. nats-server is provisioned below via
+# in the build step's chain. nats-server is provisioned below via
 # start-nats.sh (idempotent; stop-nats.sh reaps it in the pre-exit
 # hook) because the NATS-dependent tests spawn their own hermetic
 # server from PATH -- QDB_TEST_REQUIRE_NATS=1 turns a missing binary

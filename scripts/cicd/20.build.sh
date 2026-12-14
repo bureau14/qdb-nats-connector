@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Buildkite build step for qdb-nats-connector.
-# Invoked by .buildkite/steps/_build.yml.
+# Invoked by the build step of .buildkite/pipeline.yml.
 # Compiles all three connector binaries via ${GO} build directly (no make),
 # and packages bin/qdb-nats-connector into
 # artifacts/qdb-${VERSION}-<system>-64bit[-<cpu>]-nats-connector.tar.zst
 # for upload -- quasardb's CPack naming grammar, produced by
 # cicd_artifact_platform (00.common.sh).
 # The Go toolchain is wired by cicd_setup_go_toolchain (00.common.sh),
-# which derives GO from GOROOT injected by pipeline.py::_go_env_for_agent().
+# which derives GO from GOROOT injected by .buildkite/pipeline.yml.
 #
 # The qdb-c-api fetch (populating qdb/lib and qdb/include) is the
 # user's responsibility and must run before this script.

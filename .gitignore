@@ -84,7 +84,7 @@ claude_desktop_config.json
 .claude/settings.local.json
 **/datasets/**
 
-# Python virtual environments (e.g. .buildkite/.venv used for pipeline.py)
+# Python virtual environments (e.g. .buildkite/.venv, used to generate the pipeline)
 .venv/
 
 # Docker build context populated by CI (scripts/cicd/60.docker.sh)

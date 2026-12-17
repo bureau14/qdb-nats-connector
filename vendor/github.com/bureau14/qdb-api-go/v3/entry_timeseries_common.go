@@ -8,9 +8,10 @@ import "C"
 import (
 	"fmt"
 	"math"
-	"runtime"
 	"time"
 	"unsafe"
+
+	"github.com/apache/arrow-go/v18/arrow"
 )
 
 // TsColumnType : Timeseries column types
@@ -144,6 +145,93 @@ func (v TsColumnType) AsValueType() TsValueType {
 	}
 
 	panic(fmt.Sprintf("Unrecognized column type: %v", v))
+}
+
+// arrowTimestampNs is the Arrow type of every QuasarDB timestamp: nanosecond
+// unit, no zone. The C side shifts values to UTC and leaves the zone empty,
+// so this is not arrow.FixedWidthTypes.Timestamp_ns, whose zone is "UTC".
+var arrowTimestampNs = &arrow.TimestampType{Unit: arrow.Nanosecond}
+
+// ArrowType returns the Arrow type a column of this type is read as by
+// Reader.Arrow and Query.FetchArrow. Nil for an invalid column type.
+//
+// Mapping:
+//
+//	TsColumnInt64      int64
+//	TsColumnDouble     float64
+//	TsColumnTimestamp  timestamp[ns], no zone
+//	TsColumnBlob       binary
+//	TsColumnString     utf8
+//	TsColumnSymbol     utf8, plain, not dictionary-encoded
+//
+// The reader fixes nullability on top of this: "$table" (utf8) and
+// "$timestamp" are non-nullable, data columns are nullable. Utf8 and binary
+// fields also carry a "max_width" metadata key set by the C side, which
+// ArrowType does not reproduce.
+//
+// Example:
+//
+//	f := arrow.Field{Name: col.Name(), Type: col.Type().ArrowType(), Nullable: true}
+func (v TsColumnType) ArrowType() arrow.DataType { //nolint:ireturn // Justified: arrow.DataType is arrow-go's type interface
+	switch v {
+	case TsColumnInt64:
+		return arrow.PrimitiveTypes.Int64
+	case TsColumnDouble:
+		return arrow.PrimitiveTypes.Float64
+	case TsColumnTimestamp:
+		return arrowTimestampNs
+	case TsColumnBlob:
+		return arrow.BinaryTypes.Binary
+	case TsColumnString, TsColumnSymbol:
+		return arrow.BinaryTypes.String
+	case TsColumnUninitialized:
+		return nil
+	}
+
+	return nil
+}
+
+// ColumnTypeOfArrow returns the column type ArrowWriter stores a field of
+// Arrow type dt in. The accepted set is what the C API takes:
+//
+//	int64                TsColumnInt64
+//	float64              TsColumnDouble
+//	timestamp, any unit  TsColumnTimestamp
+//	date64               TsColumnTimestamp
+//	utf8                 TsColumnString
+//	binary               TsColumnBlob
+//
+// A timestamp zone is dropped; the value is stored as-is. Utf8 is always
+// TsColumnString, since a symbol column cannot be told from an Arrow type.
+// Every other type, including int32, float32, date32, large_utf8,
+// large_binary and dictionary, is ErrIncompatibleType; nothing is widened.
+//
+// Example:
+//
+//	ct, err := qdb.ColumnTypeOfArrow(field.Type)
+//	if err != nil {
+//	    return err
+//	}
+//	cols = append(cols, qdb.NewTsColumnInfo(field.Name, ct))
+func ColumnTypeOfArrow(dt arrow.DataType) (TsColumnType, error) {
+	if dt == nil {
+		return TsColumnUninitialized, wrapError(C.qdb_e_incompatible_type, "column_type_of_arrow", "type", "nil")
+	}
+
+	switch dt.ID() { //nolint:exhaustive // every Arrow type not named is refused by default
+	case arrow.INT64:
+		return TsColumnInt64, nil
+	case arrow.FLOAT64:
+		return TsColumnDouble, nil
+	case arrow.TIMESTAMP, arrow.DATE64:
+		return TsColumnTimestamp, nil
+	case arrow.STRING:
+		return TsColumnString, nil
+	case arrow.BINARY:
+		return TsColumnBlob, nil
+	default:
+		return TsColumnUninitialized, wrapError(C.qdb_e_incompatible_type, "column_type_of_arrow", "type", dt.String())
+	}
 }
 
 // asWriterDataType returns the column type describing how batch push data is
@@ -299,10 +387,6 @@ func (t TimeseriesEntry) Name() string {
 
 // :: internals
 
-func TsColumnInfoExToStructG(t C.qdb_ts_column_info_ex_t, entry TimeseriesEntry) tsColumn {
-	return tsColumn{TsColumnInfo{C.GoString(t.name), TsColumnType(t._type), C.GoString(t.symtable)}, entry}
-}
-
 func columnInfoArrayToSlice(columns *C.qdb_ts_column_info_ex_t, length int) []C.qdb_ts_column_info_ex_t {
 	// See https://github.com/mattn/go-sqlite3/issues/238 for details.
 
@@ -315,85 +399,52 @@ func oldColumnInfoArrayToSlice(columns *C.qdb_ts_column_info_t, length int) []C.
 	return (*[(math.MaxInt32 - 1) / unsafe.Sizeof(C.qdb_ts_column_info_t{})]C.qdb_ts_column_info_t)(unsafe.Pointer(columns))[:length:length]
 }
 
-func columnArrayToGo(entry TimeseriesEntry, columns *C.qdb_ts_column_info_ex_t, columnsCount C.qdb_size_t) ([]TsBlobColumn, []TsDoubleColumn, []TsInt64Column, []TsStringColumn, []TsTimestampColumn) {
-	length := int(columnsCount)
+func columnArrayToGo(entry TimeseriesEntry, columns []TsColumnInfo) ([]TsBlobColumn, []TsDoubleColumn, []TsInt64Column, []TsStringColumn, []TsTimestampColumn) {
 	blobColumns := []TsBlobColumn{}
 	doubleColumns := []TsDoubleColumn{}
 	int64Columns := []TsInt64Column{}
 	stringColumns := []TsStringColumn{}
 	timestampColumns := []TsTimestampColumn{}
-	if length > 0 {
-		slice := columnInfoArrayToSlice(columns, length)
-		for _, s := range slice {
-			switch s._type {
-			case C.qdb_ts_column_blob:
-				blobColumns = append(blobColumns, TsBlobColumn{TsColumnInfoExToStructG(s, entry)})
-			case C.qdb_ts_column_double:
-				doubleColumns = append(doubleColumns, TsDoubleColumn{TsColumnInfoExToStructG(s, entry)})
-			case C.qdb_ts_column_int64:
-				int64Columns = append(int64Columns, TsInt64Column{TsColumnInfoExToStructG(s, entry)})
-			case C.qdb_ts_column_string, C.qdb_ts_column_symbol:
-				stringColumns = append(stringColumns, TsStringColumn{TsColumnInfoExToStructG(s, entry)})
-			case C.qdb_ts_column_timestamp:
-				timestampColumns = append(timestampColumns, TsTimestampColumn{TsColumnInfoExToStructG(s, entry)})
-			}
+	for _, c := range columns {
+		switch c.kind {
+		case TsColumnBlob:
+			blobColumns = append(blobColumns, TsBlobColumn{tsColumn{c, entry}})
+		case TsColumnDouble:
+			doubleColumns = append(doubleColumns, TsDoubleColumn{tsColumn{c, entry}})
+		case TsColumnInt64:
+			int64Columns = append(int64Columns, TsInt64Column{tsColumn{c, entry}})
+		case TsColumnString, TsColumnSymbol:
+			stringColumns = append(stringColumns, TsStringColumn{tsColumn{c, entry}})
+		case TsColumnTimestamp:
+			timestampColumns = append(timestampColumns, TsTimestampColumn{tsColumn{c, entry}})
+		case TsColumnUninitialized:
 		}
 	}
 
 	return blobColumns, doubleColumns, int64Columns, stringColumns, timestampColumns
 }
 
-// Columns : return the current columns
+// Columns : return the current columns, split by type. A view over Metadata.
 //
 //nolint:gocritic // tooManyResultsChecker: legacy API, changing would break compatibility
 func (entry TimeseriesEntry) Columns() ([]TsBlobColumn, []TsDoubleColumn, []TsInt64Column, []TsStringColumn, []TsTimestampColumn, error) {
-	var p runtime.Pinner
-
-	alias := convertToCharStar(entry.alias)
-	defer releaseCharStar(alias)
-
-	var metadata *C.qdb_ts_metadata_t
-	p.Pin(&metadata)
-	err := C.qdb_ts_get_metadata(entry.handle, alias, &metadata)
-	p.Unpin()
-
-	if metadata != nil {
-		defer C.qdb_release(entry.handle, unsafe.Pointer(metadata))
+	m, err := entry.Metadata()
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
 	}
+	blobColumns, doubleColumns, int64Columns, stringColumns, timestampColumns := columnArrayToGo(entry, m.Columns)
 
-	var blobColumns []TsBlobColumn
-	var doubleColumns []TsDoubleColumn
-	var int64Columns []TsInt64Column
-	var stringColumns []TsStringColumn
-	var timestampColumns []TsTimestampColumn
-	if err == 0 {
-		blobColumns, doubleColumns, int64Columns, stringColumns, timestampColumns = columnArrayToGo(entry, metadata.columns, metadata.column_count)
-	}
-
-	return blobColumns, doubleColumns, int64Columns, stringColumns, timestampColumns, makeErrorOrNil(err)
+	return blobColumns, doubleColumns, int64Columns, stringColumns, timestampColumns, nil
 }
 
-// ColumnsInfo : return the current columns information
+// ColumnsInfo : return the current columns information. A view over Metadata.
 func (entry TimeseriesEntry) ColumnsInfo() ([]TsColumnInfo, error) {
-	var p runtime.Pinner
-
-	alias := convertToCharStar(entry.alias)
-	defer releaseCharStar(alias)
-	var metadata *C.qdb_ts_metadata_t
-	p.Pin(&metadata)
-	err := C.qdb_ts_get_metadata(entry.handle, alias, &metadata)
-	p.Unpin()
-
-	if metadata != nil {
-		defer C.qdb_release(entry.handle, unsafe.Pointer(metadata))
+	m, err := entry.Metadata()
+	if err != nil {
+		return nil, err
 	}
 
-	var columnsInfo []TsColumnInfo
-	if err == 0 {
-		columnsInfo = columnInfoArrayToGo(metadata.columns, metadata.column_count)
-	}
-
-	return columnsInfo, makeErrorOrNil(err)
+	return m.Columns, nil
 }
 
 // Create : create a new timeseries
@@ -493,11 +544,11 @@ type TsBulk struct {
 //	If no columns are specified it gets the server side registered columns
 func (entry TimeseriesEntry) Bulk(cols ...TsColumnInfo) (*TsBulk, error) {
 	if len(cols) == 0 {
-		var err error
-		cols, err = entry.ColumnsInfo()
+		m, err := entry.Metadata()
 		if err != nil {
 			return nil, err
 		}
+		cols = m.Columns
 	}
 	alias := convertToCharStar(entry.alias)
 	defer releaseCharStar(alias)
@@ -556,4 +607,3 @@ func (t *TsBulk) NextRow() (time.Time, error) {
 func (t *TsBulk) Release() {
 	t.h.Release(unsafe.Pointer(t.table))
 }
-

@@ -881,7 +881,10 @@ func (p *YAMLParser) createExplodedWriterTable(state *ParseState, tableName stri
 		return qdb.WriterTable{}, connectorErrors.NewParsingFailedError("yaml_parser", err)
 	}
 
-	table.SetIndex(buildExplodedIndex(in.start, in.interval, in.n))
+	err = table.SetIndex(buildExplodedIndex(in.start, in.interval, in.n))
+	if err != nil {
+		return qdb.WriterTable{}, connectorErrors.NewParsingFailedError("yaml_parser", err)
+	}
 
 	for i := range p.columns {
 		err := p.setExplodedColumn(&table, state, i, in)

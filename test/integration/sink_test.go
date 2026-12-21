@@ -67,7 +67,7 @@ func TestSinkDirectWrite(t *testing.T) {
 
 	// Set timestamps
 	timestamps := []time.Time{now, now.Add(1 * time.Second)}
-	writerTable.SetIndex(timestamps)
+	require.NoError(t, writerTable.SetIndex(timestamps))
 
 	// Set data for each column
 	// Temperature column
@@ -160,7 +160,7 @@ func TestSinkDuplicateTableHandling(t *testing.T) {
 
 	// Set timestamps for first table
 	timestamps1 := []time.Time{now, now.Add(1 * time.Second)}
-	writerTable1.SetIndex(timestamps1)
+	require.NoError(t, writerTable1.SetIndex(timestamps1))
 
 	// Set data for first table (AAPL data)
 	timestampData1 := qdb.NewColumnDataTimestamp(timestamps1)
@@ -197,7 +197,7 @@ func TestSinkDuplicateTableHandling(t *testing.T) {
 
 	// Set timestamps for second table
 	timestamps2 := []time.Time{now.Add(2 * time.Second), now.Add(3 * time.Second)}
-	writerTable2.SetIndex(timestamps2)
+	require.NoError(t, writerTable2.SetIndex(timestamps2))
 
 	// Set data for second table (GOOGL data)
 	timestampData2 := qdb.NewColumnDataTimestamp(timestamps2)

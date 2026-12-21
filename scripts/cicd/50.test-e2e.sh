@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Buildkite e2e (examples) test step for qdb-nats-connector.
 #
-# Invoked by .buildkite/steps/_build.yml after scripts/cicd/40.test-integration.sh.
+# Invoked by the build step of .buildkite/pipeline.yml after scripts/cicd/40.test-integration.sh.
 # Runs the finance-ohlc golden-data example end-to-end at 10000 messages against:
 #   - qdbd : already provisioned by scripts/tests/setup/start-services.sh
 #   - NATS : a JetStream server provisioned just-in-time by start-nats.sh

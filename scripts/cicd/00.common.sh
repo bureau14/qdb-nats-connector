@@ -89,10 +89,10 @@ export -f cicd_setup_qdb_env
 
 # cicd_setup_go_toolchain -- derive GO from GOROOT and validate the binary.
 #
-# Inputs:  GOROOT  -- set by .buildkite/pipeline.py::_go_env_for_agent() from
-#                     the per-OS QDB_CICD_AGENT_GO124_ROOT agent env var; the
+# Inputs:  GOROOT  -- set by .buildkite/pipeline.yml from
+#                     the per-OS QDB_CICD_AGENT_GO127_ROOT agent env var; the
 #                     Buildkite agent shell substitutes the value at job-start.
-#          GOPATH  -- set by the same mechanism from QDB_CICD_AGENT_GO124_PATH.
+#          GOPATH  -- set by the same mechanism from QDB_CICD_AGENT_GO127_PATH.
 #
 # Outputs: GO      -- absolute path to the go binary (${GOROOT}/bin/go[.exe]).
 #          GOROOT, GOPATH, PATH -- re-exported (PATH prepended with ${GOROOT}/bin).
@@ -103,7 +103,7 @@ export -f cicd_setup_qdb_env
 cicd_setup_go_toolchain() {
     if [[ -z "${GOROOT:-}" ]]; then
         echo "cicd_setup_go_toolchain: GOROOT is not set." >&2
-        echo "Expected injection from pipeline.py::_go_env_for_agent() via QDB_CICD_AGENT_GO124_ROOT." >&2
+        echo "Expected injection from .buildkite/pipeline.yml via QDB_CICD_AGENT_GO127_ROOT." >&2
         return 1
     fi
 
@@ -178,7 +178,7 @@ export -f cicd_artifact_os
 #
 # QDB_CPU_ARCHITECTURE_CORE2 is quasardb's canonical "build for the legacy
 # baseline" switch (cmake_modules/options.cmake:1), set per-platform by
-# .buildkite/pipeline.py exactly as quasardb's own pipeline does.  Honouring
+# .buildkite/pipeline.yml exactly as quasardb's own pipeline does.  Honouring
 # the same variable keeps a single knob driving both the archive name
 # (cicd_artifact_platform) and the Go codegen level.  There is deliberately no
 # positive haswell flag on either side -- absence means haswell.

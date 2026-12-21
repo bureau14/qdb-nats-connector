@@ -1,0 +1,171 @@
+env:
+  AWS_DEFAULT_REGION: eu-west-1
+
+steps:
+  # Lint is not per-platform: it needs *a* C API to typecheck against, not a
+  # matching one.
+  - key: lint
+    label: ":golangci-lint: lint"
+    agents: { queue: default-debian-amd64 }
+    # Run inside rhel7 so the CGO headers in qdb/ and the propagated env reach
+    # golangci-lint -- the same container as the build steps.
+    container: bureau14/builder:rhel7
+    env:
+      # Go 1.27: the agent variables carry the major+minor without the dot
+      # (1.27 -> 127). The per-OS packer scripts in qdb-cloud-deployments write
+      # them (e.g. agents/debian/scripts/36-write-agent-env.sh). The doubled $$
+      # escapes Buildkite's interpolation at upload, so the literal
+      # $QDB_CICD_AGENT_GO127_ROOT reaches the agent shell instead of being
+      # expanded to an empty string by the Buildkite server.
+      GOROOT: $$QDB_CICD_AGENT_GO127_ROOT
+      GOPATH: $$QDB_CICD_AGENT_GO127_PATH
+    commands:
+      - bash scripts/cicd/10.lint.sh
+    timeout_in_minutes: 15
+    # qdb-artifacts runs first (pre-command hook order) to populate qdb/ with
+    # the CGO headers before 10.lint.sh starts.
+    plugins:
+      - bureau14/qdb-artifacts#master:
+          download:
+            clean: true
+            projects:
+              - project_id: quasardb-build
+                # Pinned to haswell: the lint agent is haswell-class.
+                variant: linux-haswell-release
+                step: build
+                output-dir: qdb
+                extract: true
+                files:
+                  - "*-c-api.tar.zst!*"
+                  - "*-server.tar.zst!*"
+                  - "*-utils.tar.zst!*"
+
+  # Runs on the bare default-debian-amd64 agent (no container) so the host's
+  # docker daemon is available to scripts/cicd/60.docker.sh. The image wraps
+  # the statically linked Linux connector binary built by the linux-haswell
+  # build of this pipeline; the Dockerfile only copies that binary onto a
+  # runtime base image -- no toolchain or C API is fetched at image-build
+  # time. On master builds the script also pushes the :latest tag to Docker
+  # Hub (credentials fetched from SSM inside the script).
+  - key: docker
+    label: ":docker: build, smoke-test and push"
+    agents: { queue: default-debian-amd64 }
+    depends_on: [build-linux-haswell-release]
+    commands:
+      - bash scripts/cicd/60.docker.sh
+    timeout_in_minutes: 60
+    retry:
+      automatic:
+        limit: 3
+    plugins:
+      - bureau14/qdb-artifacts#master:
+          download:
+            clean: true
+            projects:
+              # The entry filter doubles as strip prefix (bin/ is removed), so
+              # bin/qdb-nats-connector lands at
+              # docker-context/bin/qdb-nats-connector.
+              - output-dir: docker-context/bin
+                variant: linux-haswell-release
+                extract: true
+                files: ["*-nats-connector.tar.zst!bin/*"]
+
+  - step_id: build
+    label: ":hammer: build"
+    matrix:
+      setup:
+        # The names match quasardb's platform matrix name for name, which wires
+        # up the C API dependency: each cell downloads the <os>-<cpu>-release
+        # variant, e.g. linux-core2-release, exactly the variant
+        # quasardb-build publishes.
+        #
+        # Both amd64 baselines are built because QuasarDB publishes a core2
+        # variant of every C++ artifact. This is an ISA-compatibility
+        # requirement, not a performance tuning knob: a GOAMD64=v3 connector
+        # linked against a -march=core2 libqdb_api cannot execute at all on the
+        # pre-2013 hardware that variant exists to serve.
+        platform:
+          - linux-amd64-core2
+          - linux-amd64-haswell
+          - linux-aarch64
+          - windows-amd64-core2
+          - windows-amd64-haswell
+          - freebsd-amd64-core2
+          - freebsd-amd64-haswell
+          - macos-aarch64
+        # The connector has no Release/Debug axis; the one Release value names
+        # each upload <os>-<cpu>-release.
+        build_type: [Release]
+      adjustments:
+        # Linux builds run inside bureau14/builder:rhel7, whose default
+        # /usr/bin/gcc is 7.3.1. Two reasons force a newer compiler:
+        #
+        # 1. The connector links libqdb_api.a statically together with
+        #    libstdc++ (-Wl,-Bstatic -lqdb_api -lstdc++). The static libstdc++
+        #    therefore comes from whichever gcc Go's linker invokes, and it
+        #    must match the gcc that built libqdb_api.a: libstdc++ internals
+        #    such as the atomic wait/notify helpers (std::__detail::__wait_impl)
+        #    change ABI between major releases, and a mismatch surfaces as
+        #    undefined references at link time. QuasarDB builds all artifacts
+        #    with gcc16 since QDB-19972, so pin the same here.
+        # 2. Go 1.25+ emits aarch64 outline-atomic libgcc helpers
+        #    (__aarch64_*_sync) from its prebuilt -race (TSan) runtime, which
+        #    gcc 7 lacks.
+        #
+        # The doubled $$ escapes Buildkite's upload-time interpolation so the
+        # literal $QDB_CICD_AGENT_GCC16_* reaches the agent shell, which
+        # substitutes the concrete path (written by qdb-cloud-deployments
+        # 36-write-agent-env.sh); the docker plugin then propagates the
+        # resolved CC/CXX into the container. Same idiom as GOROOT and GOPATH.
+        - with: { os: linux }
+          container: bureau14/builder:rhel7
+          env:
+            CC: $$QDB_CICD_AGENT_GCC16_CC
+            CXX: $$QDB_CICD_AGENT_GCC16_CXX
+        # QDB_CPU_ARCHITECTURE_CORE2 is QuasarDB's canonical "legacy baseline"
+        # switch (quasardb cmake_modules/options.cmake:1), set as quasardb's own
+        # pipeline sets it. There is deliberately no positive haswell flag on
+        # either the C++ or the Go side -- absence means haswell.
+        #
+        # GOAMD64 is not declared here: 00.common.sh::cicd_setup_cpu_baseline
+        # derives it from this variable (core2 -> v1, otherwise v3), so a single
+        # knob drives both the Go codegen level and the -core2 token that
+        # cicd_artifact_platform puts in the archive name. Declaring GOAMD64
+        # here as well would let the two drift apart.
+        - with: { cpu: core2 }
+          env: { QDB_CPU_ARCHITECTURE_CORE2: "ON" }
+    env:
+      # Go 1.27, as in the lint step: change both together.
+      GOROOT: $$QDB_CICD_AGENT_GO127_ROOT
+      GOPATH: $$QDB_CICD_AGENT_GO127_PATH
+    commands:
+      - echo \"+++ Start Services\"
+      - bash scripts/tests/setup/start-services.sh
+      - echo \"+++ Build\"
+      - bash scripts/cicd/20.build.sh
+      - echo \"+++ Tests - unit\"
+      - bash scripts/cicd/30.test-unit.sh
+      - echo \"+++ Tests - integraion\"
+      - bash scripts/cicd/40.test-integration.sh
+      - echo \"+++ Tests - e2e\"
+      - bash scripts/cicd/50.test-e2e.sh
+    timeout_in_minutes: 60
+    plugins:
+      - bureau14/qdb-artifacts#master:
+          download:
+            clean: true
+            projects:
+              - project_id: quasardb-build
+                step: build
+                output-dir: qdb
+                extract: true
+                files:
+                  - "*-c-api.tar.zst!*"
+                  - "*-server.tar.zst!*"
+                  - "*-utils.tar.zst!*"
+          upload:
+            files: "artifacts/**/*.tar.zst"
+          promote: {}
+      - bureau14/qdb-test-report#master:
+          job:
+            junit_input_path: "test-reports/*.xml"

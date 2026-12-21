@@ -69,7 +69,14 @@ fetch_binary() {
     local tmp
     tmp="$(mktemp -d)"
     echo "start-nats: downloading ${url}"
-    curl -fsSL -o "${tmp}/${archive}" "${url}"
+    # Bound each attempt, including slow transfers. Retry transient errors twice.
+    if ! curl -fsSL --connect-timeout 10 --max-time 90 \
+        --speed-limit 1024 --speed-time 20 --retry 2 \
+        -o "${tmp}/${archive}" "${url}"; then
+        echo "start-nats: failed to download ${url}" >&2
+        rm -rf "${tmp}"
+        return 1
+    fi
     case "${archive}" in
         *.tar.gz) tar -xzf "${tmp}/${archive}" -C "${tmp}" ;;
         *.zip)    unzip -q -o "${tmp}/${archive}" -d "${tmp}" ;;

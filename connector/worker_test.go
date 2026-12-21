@@ -51,7 +51,10 @@ func (p *fakeParser) Parse(_ *nats.Msg) (parser.ParseResult, error) {
 	if err != nil {
 		return parser.ParseResult{}, err
 	}
-	tbl.SetIndex([]time.Time{time.Unix(0, 0)})
+	err = tbl.SetIndex([]time.Time{time.Unix(0, 0)})
+	if err != nil {
+		return parser.ParseResult{}, err
+	}
 
 	res := parser.ParseResult{Tables: []qdb.WriterTable{tbl}, Outcome: p.outcome}
 	if p.outcome == parser.OutcomePartial {
@@ -183,7 +186,7 @@ func singleRowTable(t *testing.T, name string) qdb.WriterTable {
 
 	cd := qdb.NewColumnDataInt64([]int64{1})
 	require.NoError(t, tbl.SetData(0, &cd))
-	tbl.SetIndex([]time.Time{time.Unix(0, 0)})
+	require.NoError(t, tbl.SetIndex([]time.Time{time.Unix(0, 0)}))
 
 	return tbl
 }

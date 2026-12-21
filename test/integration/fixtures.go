@@ -158,7 +158,10 @@ func (cds *ColumnDataSet) ToWriterTable() (qdb.WriterTable, error) {
 	}
 
 	// Set timestamps
-	table.SetIndex(cds.Timestamps)
+	err = table.SetIndex(cds.Timestamps)
+	if err != nil {
+		return table, fmt.Errorf("failed to set timestamps: %w", err)
+	}
 
 	// Set column data
 	for i, colData := range cds.ColumnData {

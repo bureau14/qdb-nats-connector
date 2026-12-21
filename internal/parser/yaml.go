@@ -524,7 +524,10 @@ func (p *YAMLParser) createWriterTable(state *ParseState, tableName string) (qdb
 		return qdb.WriterTable{}, connectorErrors.NewParsingFailedError("yaml_parser", err)
 	}
 
-	table.SetIndex(state.indexBuf)
+	err = table.SetIndex(state.indexBuf)
+	if err != nil {
+		return qdb.WriterTable{}, connectorErrors.NewParsingFailedError("yaml_parser", err)
+	}
 
 	// Map fields to columns using pre-allocated buffers. Every output column receives
 	// a SetData call -- the sentinel-fill invariant documented above guarantees the

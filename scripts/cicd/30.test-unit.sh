@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Buildkite unit-test step for qdb-nats-connector.
-# Invoked by .buildkite/steps/_test_unit.yml.
+# Invoked by the build step of .buildkite/pipeline.yml.
 # Runs all non-integration tests across the module using ${GO} (wired by
-# cicd_setup_go_toolchain via GOROOT injected from pipeline.py::_go_env_for_agent).
+# cicd_setup_go_toolchain via GOROOT injected from .buildkite/pipeline.yml).
 #
 # Integration tests live under test/integration/ and are guarded by
 # //go:build integration, so omitting -tags=integration excludes them.

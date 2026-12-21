@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Buildkite docker-build step for qdb-nats-connector.
-# Invoked by .buildkite/steps/_docker.yml on the default-debian-amd64
+# Invoked by the docker step of .buildkite/pipeline.yml on the default-debian-amd64
 # bare-host agent (NOT inside a docker plugin wrapper).
 #
 # Builds bureau14/qdb-nats-connector from the Dockerfile at the repo root
 # with docker-context/ as build context -- the qdb-artifacts plugin declared
-# in _docker.yml has extracted this build's linux-haswell connector archive
+# in that step has extracted this build's linux-haswell connector archive
 # there, so docker-context/bin/qdb-nats-connector is the statically linked
 # binary CI just built and tested. Tags the image as both ${VERSION} and
 # latest, then runs `docker run --rm <image>:<version> --version` as a

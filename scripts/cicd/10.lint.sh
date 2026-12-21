@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Buildkite lint step for qdb-nats-connector.
-# Invoked by .buildkite/steps/_lint.yml inside bureau14/builder:rhel7.
+# Invoked by the lint step of .buildkite/pipeline.yml inside bureau14/builder:rhel7.
 # Installs golangci-lint at a pinned version into ${BASE_DIR}/bin/ (so the
 # version pin lives in this repo, not in the builder AMI), then runs the
 # linter.  The qdb-artifacts plugin populates qdb/ before this script runs,
 # which provides the CGO headers that golangci-lint's typecheck linter needs.
 #
 # The Go toolchain is wired by cicd_setup_go_toolchain (00.common.sh) from
-# GOROOT injected by pipeline.py::_go_env_for_agent().
+# GOROOT injected by .buildkite/pipeline.yml.
 
 set -euxo pipefail
 
@@ -37,8 +37,8 @@ fi
 cicd_setup_qdb_env
 cicd_setup_go_toolchain
 # No cicd_setup_cpu_baseline here, unlike 20/30/40/50: the lint step is not
-# per-platform, so pipeline.py::_lint_step composes its env without the
-# CPU_ENV layer and there is no QDB_CPU_ARCHITECTURE_CORE2 to derive from.
+# per-platform, so its env in .buildkite/pipeline.yml has no core2
+# adjustment and there is no QDB_CPU_ARCHITECTURE_CORE2 to derive from.
 # Lint produces no shipped binary, so the microarch level is irrelevant.
 
 # --- install golangci-lint ---

@@ -64,6 +64,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -89,21 +90,32 @@ const (
 func newTestHandle(t testHelper) HandleType {
 	t.Helper()
 
+	handle, _ := newTestHandleWithClose(t)
+
+	return handle
+}
+
+// newTestHandleWithClose shares one close operation between explicit release
+// and automatic cleanup. Closing a copied HandleType twice accesses freed C memory.
+func newTestHandleWithClose(t testHelper) (HandleType, func() error) {
+	t.Helper()
+
 	handle, err := SetupHandle(insecureURI, 120*time.Second)
 	require.NoError(t, err)
+	closeHandle := sync.OnceValue(handle.Close)
 
 	// Use type assertion to access Cleanup method
 	switch v := t.(type) {
 	case *testing.T:
 		v.Cleanup(func() {
-			err := handle.Close()
+			err := closeHandle()
 			if err != nil && !errors.Is(err, ErrInvalidHandle) {
 				v.Errorf("Failed to close handle: %v", err)
 			}
 		})
 	case *rapid.T:
 		v.Cleanup(func() {
-			err := handle.Close()
+			err := closeHandle()
 			if err != nil && !errors.Is(err, ErrInvalidHandle) {
 				v.Errorf("Failed to close handle: %v", err)
 			}
@@ -114,7 +126,7 @@ func newTestHandle(t testHelper) HandleType {
 		t.Logf("Warning: test context type %T does not support Cleanup, handle may leak", t)
 	}
 
-	return handle
+	return handle, closeHandle
 }
 
 // newTestDirectHandle returns a DirectHandle connected to the first
@@ -294,37 +306,18 @@ func newTestInteger(t *testing.T, handle HandleType) IntegerEntry {
 	return integer
 }
 
-// newTestWriterWithDefaultOptions creates a writer with default options and automatic cleanup.
-//
-// Decision rationale:
-//   - Provides a simple way to create writers with default options for testing.
-//   - Ensures automatic cleanup registration.
-//
-// Key assumptions:
-//   - Cleanup is automatically registered with t.Cleanup().
-//
-// Usage example:
-//
-//	writer := newTestWriterWithDefaultOptions(t)
-//	// No need for defer writer.Close() - cleanup is automatic
-func newTestWriterWithDefaultOptions(t *testing.T) Writer {
+// newTestWriterWithDefaultOptions returns a writer with default options. A
+// writer holds no resource, so the test cleans nothing up.
+func newTestWriterWithDefaultOptions(t testHelper) Writer {
 	t.Helper()
 
-	writer := NewWriterWithDefaultOptions()
-
-	// Note: Writer does not have a Close() method, no cleanup needed
-
-	return writer
+	return NewWriterWithDefaultOptions()
 }
 
-// pushWriterTables writes tables to server
-// In: t *testing.T - test context
-//
-//	handle HandleType - connection
-//	tables []WriterTable - data to push
-//
-// Ex: pushWriterTables(t, h, tables)
-func pushWriterTables(t *testing.T, handle HandleType, tables []WriterTable) {
+// pushWriterTables pushes tables to the server through a default writer, and
+// fails t when a table or the push fails. A property test passes its
+// *rapid.T, so that rapid reports the draw of a failing push.
+func pushWriterTables(t testHelper, handle HandleType, tables []WriterTable) {
 	t.Helper()
 
 	writer := newTestWriterWithDefaultOptions(t)
@@ -430,6 +423,33 @@ func genWriterColumnsOfType(t *rapid.T, ctype TsColumnType) []WriterColumn {
 	}
 
 	return cols
+}
+
+// genTableColumn draws one column of a random type; a symbol column gets a
+// random symbol table name.
+func genTableColumn(t *rapid.T) TsColumnInfo {
+	name := rapid.StringMatching(`[a-zA-Z][a-zA-Z0-9_]{3,15}`).Draw(t, "tableColumnName")
+	ctype := rapid.SampledFrom(TsColumnTypes).Draw(t, "tableColumnType")
+	if ctype == TsColumnSymbol {
+		return NewSymbolColumnInfo(name, rapid.StringMatching(`[a-zA-Z]{8}`).Draw(t, "symtable"))
+	}
+
+	return NewTsColumnInfo(name, ctype)
+}
+
+// genTableColumns draws between 1 and 8 columns with distinct names.
+func genTableColumns(t *rapid.T) []TsColumnInfo {
+	return rapid.SliceOfNDistinct(rapid.Custom(genTableColumn), 1, 8, TsColumnInfo.Name).Draw(t, "tableColumns")
+}
+
+// genShardSize draws a shard size between one second and one week.
+func genShardSize(t *rapid.T) time.Duration {
+	return time.Duration(rapid.IntRange(1, 7*24*3600).Draw(t, "shardSizeSeconds")) * time.Second
+}
+
+// genTTL draws a table TTL: disabled (zero) or whole seconds up to 30 days.
+func genTTL(t *rapid.T) time.Duration {
+	return time.Duration(rapid.IntRange(0, 30*24*3600).Draw(t, "ttlSeconds")) * time.Second
 }
 
 // genIndexAscending creates an increasing time index starting from a random time.
@@ -577,7 +597,7 @@ func genPopulatedTablesOfType(t *rapid.T, handle HandleType, ctype TsColumnType)
 
 		wt, err := NewWriterTable(tbl.alias, columns)
 		require.NoError(t, err)
-		wt.SetIndex(idx)
+		require.NoError(t, wt.SetIndex(idx))
 		require.NoError(t, wt.SetDatas(datas))
 
 		tables[i] = wt
@@ -1112,6 +1132,7 @@ type testHelper interface {
 	require.TestingT
 	Helper()
 	Logf(format string, args ...interface{})
+	Cleanup(func())
 }
 
 // assertReaderChunksEqualChunk verifies that merging lhs chunks produces rhs.
@@ -1240,7 +1261,7 @@ type allColumnsSchema struct {
 }
 
 // newAllColumnsSchema creates the table and registers its removal.
-func newAllColumnsSchema(t *testing.T, handle HandleType, alias string) allColumnsSchema {
+func newAllColumnsSchema(t testHelper, handle HandleType, alias string) allColumnsSchema {
 	t.Helper()
 
 	s := allColumnsSchema{
@@ -1339,11 +1360,9 @@ func pointValues[P, V any](points []P, valid []bool, get func(P) V, null V) []V 
 	return out
 }
 
-// pushAllColumns writes td through the batch writer. Null timestamps are
-// set on the raw timespec slice: the sentinel is qdb_min_time in both
-// fields, and time.Time normalises such a nanosecond value into seconds, so
-// NewColumnDataTimestamp cannot express it.
-func pushAllColumns(t *testing.T, handle HandleType, schema allColumnsSchema, td TestTimeseriesData) {
+// pushAllColumns writes td through the batch writer. Null slots hold the
+// writer's null value of the column type.
+func pushAllColumns(t testHelper, handle HandleType, schema allColumnsSchema, td TestTimeseriesData) {
 	t.Helper()
 
 	writerTable, err := NewWriterTable(td.Alias, schema.writerColumns())
@@ -1352,19 +1371,14 @@ func pushAllColumns(t *testing.T, handle HandleType, schema allColumnsSchema, td
 	for i := range td.Int64Points {
 		timestamps[i] = td.Int64Points[i].Timestamp()
 	}
-	writerTable.SetIndex(timestamps)
+	require.NoError(t, writerTable.SetIndex(timestamps))
 
 	blobData := NewColumnDataBlob(pointValues(td.BlobPoints, td.BlobValid, TsBlobPoint.Content, nil))
 	doubleData := NewColumnDataDouble(pointValues(td.DoublePoints, td.DoubleValid, TsDoublePoint.Content, math.NaN()))
 	int64Data := NewColumnDataInt64(pointValues(td.Int64Points, td.Int64Valid, TsInt64Point.Content, math.MinInt64))
 	stringData := NewColumnDataString(pointValues(td.StringPoints, td.StringValid, TsStringPoint.Content, ""))
-	timestampData := NewColumnDataTimestamp(pointValues(td.TimestampPoints, td.TimestampValid, TsTimestampPoint.Content, time.Time{}))
+	timestampData := NewColumnDataTimestamp(pointValues(td.TimestampPoints, td.TimestampValid, TsTimestampPoint.Content, NullTime()))
 	symbolData := NewColumnDataString(pointValues(td.SymbolPoints, td.SymbolValid, TsStringPoint.Content, ""))
-	for i, ok := range td.TimestampValid {
-		if !ok {
-			timestampData.xs[i] = C.qdb_timespec_t{tv_sec: C.qdb_min_time, tv_nsec: C.qdb_min_time}
-		}
-	}
 	require.NoError(t, writerTable.SetDatas([]ColumnData{&blobData, &doubleData, &int64Data, &stringData, &timestampData, &symbolData}))
 
 	writer := NewWriterWithDefaultOptions()
@@ -1381,7 +1395,7 @@ func pushAllColumns(t *testing.T, handle HandleType, schema allColumnsSchema, td
 // Verified against the cluster: a row whose value columns are all null is
 // still returned by a query, every value cell as none; and an empty string
 // pushed to a symbol column comes back as none, like a string column.
-func newTestTimeseriesAllColumnsSparse(t *testing.T, handle HandleType, count int64, sparsity int) TestTimeseriesData {
+func newTestTimeseriesAllColumnsSparse(t testHelper, handle HandleType, count int64, sparsity int) TestTimeseriesData {
 	t.Helper()
 
 	alias := generateAlias(16)

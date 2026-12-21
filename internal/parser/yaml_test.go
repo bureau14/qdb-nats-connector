@@ -2837,3 +2837,21 @@ func TestExtractFieldTypeRequired(t *testing.T) {
 		assert.Equal(t, int64(42), state.Fields["out"])
 	})
 }
+
+func TestWriterTablesRejectNullIndex(t *testing.T) {
+	p := &YAMLParser{}
+	state := &ParseState{
+		Fields:   map[string]interface{}{"$timestamp": qdb.NullTime()},
+		indexBuf: make([]time.Time, 1),
+	}
+
+	_, err := p.createWriterTable(state, "sensor\x00")
+	var parseErr *connectorErrors.ConnectorError
+	require.ErrorAs(t, err, &parseErr)
+	require.Equal(t, connectorErrors.ErrCodeParsingFailed, parseErr.Code)
+
+	in := explodeInputs{start: qdb.NullTime(), interval: time.Second, n: 2}
+	_, err = p.createExplodedWriterTable(state, "sensor\x00", in)
+	require.ErrorAs(t, err, &parseErr)
+	require.Equal(t, connectorErrors.ErrCodeParsingFailed, parseErr.Code)
+}

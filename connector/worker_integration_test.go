@@ -42,7 +42,10 @@ func (p *integrationParser) Parse(msg *nats.Msg) (parser.ParseResult, error) {
 		return parser.ParseResult{}, err
 	}
 	// Use val as a unique sub-second timestamp offset (nanoseconds).
-	tbl.SetIndex([]time.Time{time.Unix(0, val)})
+	err = tbl.SetIndex([]time.Time{time.Unix(0, val)})
+	if err != nil {
+		return parser.ParseResult{}, err
+	}
 
 	return parser.ParseResult{Tables: []qdb.WriterTable{tbl}, Outcome: parser.OutcomeOK}, nil
 }

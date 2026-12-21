@@ -39,7 +39,7 @@ func singleRowTable(t *testing.T, cols []qdb.WriterColumn, vals ...interface{}) 
 			t.Fatalf("unsupported test value type %T", v)
 		}
 	}
-	tbl.SetIndex([]time.Time{time.Unix(0, 0)})
+	require.NoError(t, tbl.SetIndex([]time.Time{time.Unix(0, 0)}))
 
 	return tbl
 }

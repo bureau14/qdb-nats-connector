@@ -52,4 +52,4 @@ fi
 
 # Convert test output to JUnit XML so buildkite can understand it
 # -mod=vendor: resolve strictly from vendor/; fail loudly instead of fetching.
-"${GO}" test "${GO_EXTRA_FLAGS[@]+"${GO_EXTRA_FLAGS[@]}"}" -mod=vendor -buildvcs=false -short -v -race ./... | ${GO_JUNIT_REPORT} -out "${TEST_REPORT_DIR}/unit-junit-report.xml" -iocopy
+cicd_go_test unit "${GO_EXTRA_FLAGS[@]+"${GO_EXTRA_FLAGS[@]}"}" -mod=vendor -buildvcs=false -short -v

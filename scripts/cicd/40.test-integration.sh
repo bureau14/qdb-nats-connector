@@ -78,4 +78,4 @@ fi
 
 # Convert test output to JUnit XML so buildkite can understand it
 # -mod=vendor: resolve strictly from vendor/; fail loudly instead of fetching.
-GOEXPERIMENT=cgocheck2 "${GO}" test "${GO_EXTRA_FLAGS[@]+"${GO_EXTRA_FLAGS[@]}"}" -mod=vendor -buildvcs=false -tags=integration -v -race ./... | ${GO_JUNIT_REPORT} -out "${TEST_REPORT_DIR}/integration-junit-report.xml" -iocopy
+GOEXPERIMENT=cgocheck2 cicd_go_test integration "${GO_EXTRA_FLAGS[@]+"${GO_EXTRA_FLAGS[@]}"}" -mod=vendor -buildvcs=false -tags=integration -v
